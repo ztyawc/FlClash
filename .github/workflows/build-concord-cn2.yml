@@ -1,0 +1,253 @@
+name: Build Concord special edition
+
+on:
+  push:
+    branches: [main, codex/concord-cn2]
+  workflow_dispatch:
+
+concurrency:
+  group: concord-cn2-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DART_SUPPRESS_ANALYTICS: 'true'
+  FLUTTER_VERSION: '3.50.2'
+  RUSTUP_TOOLCHAIN: '1.100.0'
+  GO_VERSION: '1.27.3'
+  FLCLASH_SPECIAL_EDITION: 'true'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  core:
+    name: Native protocol tests
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        name: Check out pinned sources
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - &apply
+        name: Apply reviewed Concord protocols
+        run: python3 tool/apply_concord_cn2.py
+      - &rust
+        name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt, clippy
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev pkg-config
+      - &rust-cache
+        name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          cache-directories: .dart_tool/hooks_runner
+          workspaces: |
+            concord
+            plugins/rust_api/rust
+            services/helper
+      - name: Check formatting
+        working-directory: concord
+        run: cargo fmt --all --check
+      - name: Test configuration and common code
+        working-directory: concord
+        run: cargo test --locked -p concord-common -p concord-config
+      - name: Test custom protocols and standard SOCKS5
+        working-directory: concord
+        run: |
+          cargo test --locked -p concord-proxy --lib custom::
+          cargo test --locked -p concord-proxy --lib socks5::
+      - name: Check changed Rust crates
+        working-directory: concord
+        run: cargo clippy --locked -p concord-common -p concord-config -p concord-proxy --all-targets -- -D warnings
+
+      - name: Validate schema and repository contracts
+        working-directory: concord
+        run: |
+          cargo xtask schema --check
+          cargo xtask check-layers
+          cargo test --locked -p xtask
+
+  flutter:
+    name: Flutter checks
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *apply
+      - *rust
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libsecret-1-dev cmake clang libclang-dev ninja-build
+      - &flutter
+        name: Set up pinned Flutter
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/flutter-sdk"
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$sdk"
+          echo "$sdk/bin" >> "$GITHUB_PATH"
+          "$sdk/bin/flutter" --version
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+      - name: Test proxy configuration and core contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/build_assets: true/build_assets: false/' pubspec.yaml
+          flutter test test/features/custom_profile_views_test.dart test/core/api/contract_test.dart test/models/config_test.dart test/models/custom_protocols_test.dart
+
+  android:
+    name: Android arm64 APK
+    needs: [core, flutter]
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *apply
+      - *rust
+      - name: Set up Android Rust target
+        run: rustup target add aarch64-linux-android
+      - *rust-cache
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - &go
+        name: Set up pinned Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: concord/crates/tsnet/go/go.sum
+      - *flutter
+      - name: Set up Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+          link-to-sdk: true
+          add-to-path: true
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev cmake clang libclang-dev ninja-build
+      - name: Prepare fixed signing
+        env:
+          SPECIAL_ANDROID_KEYSTORE: ${{ secrets.SPECIAL_ANDROID_KEYSTORE }}
+          SPECIAL_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SPECIAL_ANDROID_KEYSTORE_PASSWORD }}
+        run: python3 tool/special_android_signing.py prepare
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Build APK
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: dart tool/package.dart android --env stable --arch arm64 -v
+      - name: Verify APK identity, ABI and native core
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find dist -maxdepth 1 -type f -name '*.apk' -print)
+          test "${#apks[@]}" -eq 1
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          "$aapt" dump badging "${apks[0]}" | grep -F "package: name='com.follow.clash.dev'"
+          unzip -Z1 "${apks[0]}" > "$RUNNER_TEMP/apk-files.txt"
+          test "$(sed -n 's@^lib/\([^/]*\)/.*@\1@p' "$RUNNER_TEMP/apk-files.txt" | sort -u)" = arm64-v8a
+          for library in libconcord.so libcore_jni.so libconcord_tsnet.so librust_api.so; do
+            grep -Fx "lib/arm64-v8a/$library" "$RUNNER_TEMP/apk-files.txt"
+          done
+          python3 tool/special_android_signing.py verify "${apks[0]}"
+      - name: Remove signing material
+        if: always()
+        run: python3 tool/special_android_signing.py clean
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: concord-cn2-android-arm64
+          path: |
+            dist/*.apk
+            dist/SIGNING_CERTIFICATE_SHA256
+          if-no-files-found: error
+          retention-days: 90
+
+  windows:
+    name: Windows x64 installer
+    needs: [core, flutter]
+    runs-on: windows-2022
+    steps:
+      - name: Enable long paths
+        run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+      - *checkout
+      - *apply
+      - *rust
+      - *rust-cache
+      - name: Set up native Windows tools
+        shell: bash
+        run: |
+          choco install nasm --no-progress -y
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - *go
+      - *flutter
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Test custom protocols on Windows
+        working-directory: concord
+        run: 'cargo test --locked -p concord-proxy --lib custom::'
+      - name: Build installer
+        run: dart tool/package.dart windows --env stable --arch amd64 --targets exe -v
+      - name: Verify Windows bundle and installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle=build/windows/x64/runner/Release
+          for required in FlClash.exe FlClashCore.exe FlClashHelperService.exe concord_tsnet.dll rust_api.dll manifest.json; do
+            test -s "$bundle/$required"
+          done
+          mapfile -t installers < <(find dist -maxdepth 1 -name '*-windows-amd64-setup.exe' -type f)
+          test "${#installers[@]}" -eq 1
+          test "$(head -c 2 "${installers[0]}")" = MZ
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: concord-cn2-windows-amd64
+          path: dist/*-windows-amd64-setup.exe
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    name: Publish test packages
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: concord-cn2-*
+          merge-multiple: true
+          path: dist
+      - name: Checksum and publish prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum *.apk *-windows-amd64-setup.exe > SHA256SUMS)
+          tag="concord-cn2-0.9.6-${GITHUB_SHA:0:8}"
+          gh release create "$tag" dist/*.apk dist/*-windows-amd64-setup.exe dist/SHA256SUMS dist/SIGNING_CERTIFICATE_SHA256 \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'FlClash 0.9.6 Concord 定制协议测试版' \
+            --notes '基于 v0.9.6-pre.2，原生移植 QyProxy/CN2、CMCC、UU SNI、VK S6。Android arm64 APK 保留原包名和固定签名；Windows x64 EXE。已通过构建与模拟节点测试，当前真实节点与真机互通待验证。'

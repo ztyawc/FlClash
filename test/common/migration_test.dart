@@ -281,12 +281,64 @@ void main() {
         final moved = await upgrade(2);
         expect(moved.primaryColor, 0xFFFF8D28);
         expect(moved.primaryColors, [
+          defaultPrimaryColor,
           0xFF007AFF,
           0xFFCB30E0,
           0xFFFF8D28,
           0xFF123456,
         ]);
         expect((await upgrade(3)).primaryColor, 0xFFFF9500);
+      });
+
+      test('follows the default color from the former blue, and gives a '
+          'theme of its own the new preset, once', () async {
+        const formerColors = [
+          0xFF007AFF,
+          0xFFCB30E0,
+          0xFFFF2D55,
+          0xFFFF383C,
+          0xFFFF8D28,
+          0xFFFFCC00,
+          0xFF34C759,
+          0xFF8E8E93,
+        ];
+        Future<ThemeProps> upgrade(
+          int from, {
+          int? color = 0xFF007AFF,
+          List<int> colors = formerColors,
+        }) async {
+          final configMap = _createConfigMap();
+          (configMap['themeProps']! as Map<String, Object?>)
+            ..['primaryColor'] = color
+            ..['primaryColors'] = colors;
+          final store = _FakeMigrationStore(
+            configMap: configMap,
+            version: Migration.currentVersion,
+            upgradeVersion: from,
+          );
+          return (await Migration(store: store).run()).themeProps;
+        }
+
+        final followed = await upgrade(5);
+        expect(followed.primaryColor, defaultPrimaryColor);
+        expect(followed.primaryColors, defaultPrimaryColors);
+
+        final picked = await upgrade(5, color: 0xFF34C759);
+        expect(picked.primaryColor, 0xFF34C759);
+        expect(picked.primaryColors, defaultPrimaryColors);
+
+        final own = await upgrade(5, colors: const [0xFF007AFF, 0xFF123456]);
+        expect(own.primaryColor, 0xFF007AFF);
+        expect(own.primaryColors, [
+          defaultPrimaryColor,
+          0xFF007AFF,
+          0xFF123456,
+        ]);
+
+        final system = await upgrade(5, color: null);
+        expect(system.primaryColor, isNull);
+
+        expect((await upgrade(6)).primaryColor, 0xFF007AFF);
       });
 
       test('turns off the sidebar blur releases stored unseen, once', () async {
@@ -304,6 +356,97 @@ void main() {
 
         expect(await upgrade(3), isFalse);
         expect(await upgrade(4), isTrue);
+      });
+
+      test('replaces the former default hosts it finds, once', () async {
+        Future<Config> upgrade(int from) async {
+          final configMap = _createConfigMap()
+            ..['networkProps'] = {
+              'bypassDomain': ['localhost', '172.19.*', '172.2*', '172.30.*'],
+            }
+            ..['patchClashConfig'] = {
+              'dns': {
+                'fake-ip-filter': [
+                  'dns.msftnsci.com',
+                  'www.msftnsci.com',
+                  'www.msftconnecttest.com',
+                  '+.lan',
+                ],
+              },
+            };
+          final store = _FakeMigrationStore(
+            configMap: configMap,
+            version: Migration.currentVersion,
+            upgradeVersion: from,
+          );
+          return Migration(store: store).run();
+        }
+
+        final fixed = await upgrade(4);
+        expect(fixed.networkProps.bypassDomain, [
+          'localhost',
+          '172.19.*',
+          for (var i = 0; i < 10; i++) '172.2$i.*',
+          '172.30.*',
+        ]);
+        expect(fixed.patchClashConfig.dns.fakeIpFilter, [
+          'dns.msftncsi.com',
+          'www.msftncsi.com',
+          'www.msftconnecttest.com',
+          '+.lan',
+        ]);
+        final kept = await upgrade(5);
+        expect(kept.networkProps.bypassDomain, contains('172.2*'));
+        expect(
+          kept.patchClashConfig.dns.fakeIpFilter,
+          contains('dns.msftnsci.com'),
+        );
+      });
+
+      test('replaces each list\'s own former defaults only, keeping the rest '
+          'of it as it was', () async {
+        final configMap = _createConfigMap()
+          ..['networkProps'] = {
+            'bypassDomain': [
+              'dns.msftnsci.com',
+              'localhost',
+              '172.2*',
+              '172.25.*',
+              'localhost',
+            ],
+          }
+          ..['patchClashConfig'] = {
+            'dns': {
+              'fake-ip-filter': [
+                '172.2*',
+                'www.msftnsci.com',
+                '+.lan',
+                '+.lan',
+              ],
+            },
+          };
+        final store = _FakeMigrationStore(
+          configMap: configMap,
+          version: Migration.currentVersion,
+          upgradeVersion: 4,
+        );
+
+        final config = await Migration(store: store).run();
+
+        expect(config.networkProps.bypassDomain, [
+          'dns.msftnsci.com',
+          'localhost',
+          for (var i = 0; i < 10; i++)
+            if (i != 5) '172.2$i.*',
+          '172.25.*',
+          'localhost',
+        ]);
+        expect(config.patchClashConfig.dns.fakeIpFilter, [
+          '172.2*',
+          'www.msftncsi.com',
+          '+.lan',
+          '+.lan',
+        ]);
       });
 
       test('a new install only records it', () async {

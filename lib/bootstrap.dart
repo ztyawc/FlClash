@@ -106,11 +106,12 @@ class Bootstrap {
       config = config.copyWith(patchClashConfig: patchClashConfig);
       await preferences.saveConfig(config);
     }
+    final hostCredential = await preferences.getHostCredential();
     final appState = AppState(
       brightness: WidgetsBinding.instance.platformDispatcher.platformBrightness,
       version: version,
       viewSize: Size.zero,
-      requests: FixedList(maxRequestsLength),
+      requests: ConnectionLog(maxRequestsLength),
       logs: FixedList(maxLogsLength),
       traffics: FixedList(trafficSampleLength),
       totalTraffic: const Traffic(),
@@ -119,7 +120,11 @@ class Bootstrap {
     final appStateOverrides = buildAppStateOverrides(appState);
     final configOverrides = buildConfigOverrides(config);
     final container = ProviderContainer(
-      overrides: [...appStateOverrides, ...configOverrides],
+      overrides: [
+        ...appStateOverrides,
+        ...configOverrides,
+        hostCredentialProvider.overrideWithValue(hostCredential),
+      ],
     );
     globalState.container = container;
     container
@@ -154,10 +159,14 @@ class Bootstrap {
 
   Future<void> _initApp() async {
     unawaited(_container.read(systemActionProvider.notifier).updateTray());
+    if (!_bootDecision.isDegraded) {
+      unawaited(
+        _container.read(profilesActionProvider.notifier).autoUpdateProfiles(),
+      );
+    }
     unawaited(
-      _container.read(profilesActionProvider.notifier).autoUpdateProfiles(),
+      _container.read(commonActionProvider.notifier).settleUpdateDownloads(),
     );
-    unawaited(clearUpdateDownloads());
     unawaited(_container.read(commonActionProvider.notifier).autoCheckUpdate());
     unawaited(
       autoLaunch?.updateStatus(_container.read(appSettingProvider).autoLaunch),
@@ -183,8 +192,12 @@ class Bootstrap {
       await _container.read(setupActionProvider.notifier).initStatus();
     }
     _container.read(initProvider.notifier).value = true;
-    unawaited(_container.read(resourcesActionProvider.notifier).autoUpdate());
-    unawaited(_container.read(mitmModulesActionProvider.notifier).autoUpdate());
+    if (!_bootDecision.isDegraded) {
+      unawaited(_container.read(resourcesActionProvider.notifier).autoUpdate());
+      unawaited(
+        _container.read(mitmModulesActionProvider.notifier).autoUpdate(),
+      );
+    }
     await bootGuard.markRunning();
     unawaited(_container.read(locationPermissionsProvider.notifier).refresh());
   }

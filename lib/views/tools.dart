@@ -44,7 +44,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     return ListItem.open(
       leading: GlyphIcon(navigationItem.glyph),
       title: Text(navigationItem.label.label),
-      widget: navigationItem.builder(context),
+      builder: navigationItem.builder,
       forceFull: navigationItem.modes.contains(NavigationItemMode.moreFull),
     );
   }
@@ -103,9 +103,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
           controller: _controller,
           itemCount: items.length,
           itemBuilder: (_, index) => items[index],
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
+          padding: context.listInsets.page(
             top: context.sectionsTopPadding,
             bottom: 20 + context.bottomInset,
           ),

@@ -166,13 +166,22 @@ void main() {
     }
 
     test('a rejected show stays invisible and is retried', () async {
-      host.showResult = false;
-      await Tray.instance.show(_spec());
+      host.showFailure = 'called off the main thread';
+      await expectLater(
+        Tray.instance.show(_spec()),
+        throwsA(
+          isA<TrayException>().having(
+            (error) => error.reason,
+            'reason',
+            'called off the main thread',
+          ),
+        ),
+      );
 
       expect(host.shown, hasLength(1));
       expect(Tray.instance.isVisible, isFalse);
 
-      host.showResult = true;
+      host.showFailure = null;
       await Tray.instance.show(_spec());
 
       expect(host.shown, hasLength(2));
@@ -184,9 +193,16 @@ void main() {
       await Tray.instance.show(_spec());
       expect(host.shown, hasLength(1));
 
-      host.showResult = false;
-      await Tray.instance.show(_spec(menu: const [TrayMenuAction(label: 'a')]));
-      await Tray.instance.show(_spec(menu: const [TrayMenuAction(label: 'a')]));
+      host.showFailure = 'rejected';
+      final changed = _spec(menu: const [TrayMenuAction(label: 'a')]);
+      await expectLater(
+        Tray.instance.show(changed),
+        throwsA(isA<TrayException>()),
+      );
+      await expectLater(
+        Tray.instance.show(changed),
+        throwsA(isA<TrayException>()),
+      );
       expect(host.shown, hasLength(3));
     });
   });
@@ -207,6 +223,25 @@ void main() {
       expect(selected, 1);
     });
 
+    test(
+      'a show without its icon image commits its menu and says why',
+      () async {
+        var selected = 0;
+        host.imageMissing = 'status_2.png could not be loaded';
+
+        final imageMissing = await Tray.instance.show(
+          _spec(
+            menu: [TrayMenuAction(label: 'a', onSelected: () => selected++)],
+          ),
+        );
+        await select(1024);
+
+        expect(imageMissing, 'status_2.png could not be loaded');
+        expect(Tray.instance.isVisible, isTrue);
+        expect(selected, 1);
+      },
+    );
+
     test('a rejected show keeps callbacks for the visible menu', () async {
       var oldSelected = 0;
       var newSelected = 0;
@@ -216,11 +251,16 @@ void main() {
         ),
       );
 
-      host.showResult = false;
-      await Tray.instance.show(
-        _spec(
-          menu: [TrayMenuAction(label: 'new', onSelected: () => newSelected++)],
+      host.showFailure = 'rejected';
+      await expectLater(
+        Tray.instance.show(
+          _spec(
+            menu: [
+              TrayMenuAction(label: 'new', onSelected: () => newSelected++),
+            ],
+          ),
         ),
+        throwsA(isA<TrayException>()),
       );
       await select(1024);
 

@@ -1,17 +1,17 @@
 import 'dart:convert';
 
 import 'package:fl_clash/common/constant.dart';
-import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart';
 
 const directOutbound = 'DIRECT';
 const routedOutbound = '';
 
-/// `probeErrorTimeout` in core/probe.go.
+/// The Core's name for a probe that ran out of time.
 const probeErrorTimeout = 'timeout';
 
-/// [id] must match the checker name registered in core/service_check.go.
+/// [id] must match the Core's name for the checker.
 enum ServiceTarget {
   google('google', 'Google', 'google'),
   github('github', 'GitHub', 'github'),
@@ -78,6 +78,7 @@ class ServiceCheck {
     this.delay,
     this.chains = const [],
     this.region,
+    this.ip,
     this.checkedAt,
     this.coreEpoch = 0,
     this.routeVersion = 0,
@@ -90,6 +91,7 @@ class ServiceCheck {
       delay: item.delay > 0 ? item.delay : null,
       chains: item.chains,
       region: item.region.isEmpty ? null : item.region,
+      ip: item.ip.isEmpty ? null : item.ip,
       checkedAt: item.checkedAt > 0
           ? DateTime.fromMillisecondsSinceEpoch(item.checkedAt)
           : null,
@@ -103,6 +105,10 @@ class ServiceCheck {
   final int? delay;
   final List<String> chains;
   final String? region;
+
+  /// The address the service itself saw, which a node that routes the
+  /// service out another way does not share with its other traffic.
+  final String? ip;
   final DateTime? checkedAt;
   final int coreEpoch;
   final int routeVersion;
@@ -117,6 +123,7 @@ class ServiceCheck {
       other.delay == delay &&
       listEquals(other.chains, chains) &&
       other.region == region &&
+      other.ip == ip &&
       other.checkedAt == checkedAt &&
       other.coreEpoch == coreEpoch &&
       other.routeVersion == routeVersion &&
@@ -128,6 +135,7 @@ class ServiceCheck {
     delay,
     Object.hashAll(chains),
     region,
+    ip,
     checkedAt,
     coreEpoch,
     routeVersion,
@@ -136,7 +144,8 @@ class ServiceCheck {
 
   @override
   String toString() =>
-      'ServiceCheck(${status.id}, delay: $delay, node: $node, region: $region)';
+      'ServiceCheck(${status.id}, delay: $delay, node: $node, region: $region, '
+      'ip: $ip)';
 }
 
 /// An empty [proxyName] lets the Core route by its rules; an empty [targets]
@@ -147,7 +156,7 @@ Future<Map<ServiceTarget, ServiceCheck>> checkServices(
   List<ServiceTarget> targets = const [],
   Duration timeout = probeTimeoutDuration,
 }) async {
-  final items = await core.serviceCheck(
+  final items = await core.api.probeServices(
     ServiceCheckParams(
       proxyName: proxyName,
       names: targets.map((target) => target.id).toList(),
@@ -181,7 +190,7 @@ Future<OutboundIpResult> lookupOutboundIp(
   String proxyName, {
   Duration timeout = outboundIpTimeoutDuration,
 }) {
-  return core.outboundIp(
+  return core.api.probeOutboundIp(
     OutboundIpParams(
       proxyName: proxyName,
       urls: ipInfoSources.keys.toList(),

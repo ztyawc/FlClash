@@ -1,3 +1,4 @@
+import 'package:fl_clash/core/api/dto.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/color.dart';
@@ -16,6 +17,17 @@ extension PageLabelL10n on PageLabel {
       PageLabel.requests => appLocalizations.requests,
       PageLabel.resources => appLocalizations.resources,
       PageLabel.dns => appLocalizations.dnsQueries,
+      PageLabel.usage => appLocalizations.trafficUsage,
+    };
+  }
+}
+
+extension UpdateChannelL10n on UpdateChannel {
+  String get label {
+    final appLocalizations = currentAppLocalizations;
+    return switch (this) {
+      UpdateChannel.stable => appLocalizations.updateChannelStable,
+      UpdateChannel.pre => appLocalizations.updateChannelPre,
     };
   }
 }
@@ -140,13 +152,44 @@ extension LocaleL10n on Locale {
   }
 }
 
+extension ConnectionFailureKindL10n on ConnectionFailureKind {
+  String get label {
+    final appLocalizations = currentAppLocalizations;
+    return switch (this) {
+      ConnectionFailureKind.timeout => appLocalizations.timeout,
+      ConnectionFailureKind.refused => appLocalizations.failureRefused,
+      ConnectionFailureKind.unreachable => appLocalizations.failureUnreachable,
+      ConnectionFailureKind.dns => appLocalizations.failureDns,
+      ConnectionFailureKind.handshake => appLocalizations.failureHandshake,
+      ConnectionFailureKind.other => appLocalizations.failureOther,
+    };
+  }
+}
+
+extension ConnectionEndReasonL10n on ConnectionEndReason {
+  /// Null for [ConnectionEndReason.failed], which the failure itself names.
+  String? get label {
+    final appLocalizations = currentAppLocalizations;
+    return switch (this) {
+      ConnectionEndReason.local => appLocalizations.connectionEndLocal,
+      ConnectionEndReason.remote => appLocalizations.connectionEndRemote,
+      ConnectionEndReason.finished => appLocalizations.connectionEndFinished,
+      ConnectionEndReason.timeout => appLocalizations.timeout,
+      ConnectionEndReason.reset => appLocalizations.connectionEndReset,
+      ConnectionEndReason.core => appLocalizations.connectionEndCore,
+      ConnectionEndReason.error => appLocalizations.error,
+      ConnectionEndReason.failed => null,
+    };
+  }
+}
+
 extension RecordFacetKindL10n on RecordFacetKind {
   String? get title {
     final appLocalizations = currentAppLocalizations;
     return switch (this) {
       RecordFacetKind.network => appLocalizations.protocol,
       RecordFacetKind.rule => appLocalizations.rule,
-      RecordFacetKind.level => appLocalizations.logLevel,
+      RecordFacetKind.level => appLocalizations.filter,
       RecordFacetKind.mitm ||
       RecordFacetKind.app ||
       RecordFacetKind.proxy ||
@@ -158,14 +201,32 @@ extension RecordFacetKindL10n on RecordFacetKind {
   }
 }
 
-extension RecordGroupingL10n on RecordGrouping {
-  String get label {
+extension ServiceFaultL10n on ServiceFault {
+  String get serviceLabel {
     final appLocalizations = currentAppLocalizations;
-    return switch (this) {
-      RecordGrouping.app => appLocalizations.app,
-      RecordGrouping.host => appLocalizations.host,
-      RecordGrouping.rule => appLocalizations.rule,
-      RecordGrouping.exit => appLocalizations.outboundExit,
+    final kind = switch (service) {
+      FaultService.mixed => appLocalizations.mixedPort,
+      FaultService.http => appLocalizations.httpPort,
+      FaultService.socks => appLocalizations.socksPort,
+      FaultService.redir => appLocalizations.redirPort,
+      FaultService.tproxy => appLocalizations.tproxyPort,
+      FaultService.tun => appLocalizations.tun,
+      FaultService.dns => appLocalizations.dnsServer,
+      FaultService.mesh => appLocalizations.tailscale,
+      FaultService.listener => appLocalizations.inbound,
+      FaultService.unknown => appLocalizations.other,
+    };
+    return [kind, name, address].where((part) => part.isNotEmpty).join(' ');
+  }
+
+  String get reasonLabel {
+    final appLocalizations = currentAppLocalizations;
+    return switch (reason) {
+      FaultReason.addressInUse => appLocalizations.faultAddressInUse,
+      FaultReason.addressNotAvailable =>
+        appLocalizations.faultAddressNotAvailable,
+      FaultReason.permissionDenied => appLocalizations.faultPermissionDenied,
+      FaultReason.other => message,
     };
   }
 }
@@ -177,6 +238,21 @@ extension ServiceStartFailureL10n on ServiceStartFailure {
       ServiceStartFailure.vpnPermission =>
         appLocalizations.vpnPermissionNotGranted,
       ServiceStartFailure.service => appLocalizations.vpnServiceStartFailed,
+    };
+  }
+}
+
+extension TailnetPhaseL10n on TailnetPhase {
+  String get label {
+    final appLocalizations = currentAppLocalizations;
+    return switch (this) {
+      TailnetPhase.off => appLocalizations.tailnetOff,
+      TailnetPhase.idle => appLocalizations.tailnetIdle,
+      TailnetPhase.connecting => appLocalizations.connecting,
+      TailnetPhase.needsLogin => appLocalizations.needsSignIn,
+      TailnetPhase.needsApproval => appLocalizations.needsApproval,
+      TailnetPhase.connected => appLocalizations.connected,
+      TailnetPhase.failed => appLocalizations.tailnetFailed,
     };
   }
 }

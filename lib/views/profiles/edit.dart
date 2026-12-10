@@ -20,8 +20,14 @@ enum _ProfileField { label, url, autoUpdateInterval }
 
 class EditProfileView extends ConsumerStatefulWidget {
   final Profile profile;
+  @visibleForTesting
+  final Future<FileInfo?> Function(Profile profile)? fileInfoReader;
 
-  const EditProfileView({super.key, required this.profile});
+  const EditProfileView({
+    super.key,
+    required this.profile,
+    @visibleForTesting this.fileInfoReader,
+  });
 
   @override
   ConsumerState<EditProfileView> createState() => _EditProfileViewState();
@@ -56,8 +62,10 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   }
 
   Future<void> _updateFileInfo() async {
-    final file = await widget.profile.file;
-    final fileInfo = await file.getFileInfo();
+    final reader = widget.fileInfoReader;
+    final fileInfo = reader != null
+        ? await reader(widget.profile)
+        : await (await widget.profile.file).getFileInfo();
     if (!mounted) {
       return;
     }
@@ -363,7 +371,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
             ),
             body: Builder(
               builder: (context) => ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
+                padding: context.listInsets.page().copyWith(
                   top: context.sectionsTopPadding,
                   bottom: context.bottomInset + 16,
                 ),
@@ -580,7 +588,9 @@ class _ProfileFileItem extends StatelessWidget {
               : ContextMenuRegion(
                   menuItems: _menuItems(context),
                   child: DecorationListItem(
-                    contentPadding: const EdgeInsets.only(left: 16),
+                    contentPadding: EdgeInsetsDirectional.only(
+                      start: context.listInsets.leading,
+                    ),
                     title: Text(appLocalizations.profile),
                     subtitle: _buildSubtitle(context, fileInfo),
                     trailing: Row(

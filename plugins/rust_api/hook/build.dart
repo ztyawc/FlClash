@@ -4,8 +4,6 @@ import 'package:code_assets/code_assets.dart';
 import 'package:flutter_rust_bridge_hooks/flutter_rust_bridge_hooks.dart';
 import 'package:setup_hooks/setup_hooks.dart';
 
-import 'bindgen.dart';
-
 void main(List<String> args) async {
   await build(args, (input, output) async {
     if (input.userDefines['build_assets'] == false) {
@@ -40,8 +38,25 @@ Map<String, String> _bindgenEnvironment(BuildInput input) {
       input.config.code.targetOS != OS.android) {
     return const {};
   }
-  return bindgenEnvironment(
-    compiler: input.config.code.cCompiler?.compiler,
-    libclangPath: Platform.environment['LIBCLANG_PATH'],
+  final compiler = input.config.code.cCompiler?.compiler;
+  if (compiler == null) {
+    return const {};
+  }
+  final llvmRoot = File.fromUri(compiler).parent.parent;
+  for (final name in const ['lib', 'lib64']) {
+    final directory = Directory(
+      '${llvmRoot.path}${Platform.pathSeparator}$name',
+    );
+    if (directory.existsSync() && directory.listSync().any(_isLibclang)) {
+      return {'LIBCLANG_PATH': directory.path};
+    }
+  }
+  throw StateError(
+    'No libclang under ${llvmRoot.path} (lib or lib64); the NDK Flutter '
+    'passed cannot run bindgen for rquickjs',
   );
+}
+
+bool _isLibclang(FileSystemEntity entity) {
+  return entity.path.split(Platform.pathSeparator).last.startsWith('libclang.');
 }

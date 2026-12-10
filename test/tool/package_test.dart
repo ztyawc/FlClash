@@ -24,7 +24,6 @@ PackageContext _context(
     root: Directory.current.path,
     os: os,
     arch: arch,
-    line: ReleaseLine.rs,
     version: '0.9.4-pre.2',
     channel: 'pre',
     commit: '394f5bb82a524db3838aa441a8a348d038666ad7',
@@ -94,6 +93,14 @@ void main() {
     });
   });
 
+  test('hands the build its tag only when it has one', () {
+    expect(package.buildDefines(env: 'pre', tag: 'v0.9.4-pre.2+1'), {
+      'APP_ENV': 'pre',
+      'RELEASE_TAG': 'v0.9.4-pre.2+1',
+    });
+    expect(package.buildDefines(env: 'pre'), {'APP_ENV': 'pre'});
+  });
+
   test('refuses to package while a native build hook is skipped', () {
     const pubspec = '''
 hooks:
@@ -157,10 +164,19 @@ hooks:
     expect(appImageArch(_context(ReleaseOs.linux)), 'x86_64');
   });
 
-  test('the line follows the core build_config.yaml builds', () {
-    expect(releaseLineOf('concord_dir: concord\n'), ReleaseLine.rs);
-    expect(releaseLineOf('core_dir: core\n'), ReleaseLine.dev);
-    expect(() => releaseLineOf('x: 1\n'), throwsA(isA<PackageError>()));
+  test('packages only a tag the release workflow publishes', () {
+    for (final tag in ['v0.9.6', 'v0.9.6-pre.1', 'v0.9.6-pre.1+2']) {
+      expect(checkReleaseTag(tag), tag);
+    }
+    for (final tag in [
+      'v0.9.5-rs.1',
+      'v0.9.5-rs.1+2',
+      '0.9.6',
+      'v0.9.6+1',
+      'v0.9.6-beta',
+    ]) {
+      expect(() => checkReleaseTag(tag), throwsA(isA<PackageError>()));
+    }
   });
 
   test('plans every target under its release name', () {
@@ -186,25 +202,25 @@ hooks:
 
     expect(
       names(ReleaseOs.windows, ['exe', 'zip'], arch: ReleaseArch.arm64),
-      'FlClash-rs-0.9.4-pre.2-windows-arm64-setup.exe '
-      'FlClash-rs-0.9.4-pre.2-windows-arm64-portable.zip',
+      'FlClash-0.9.4-pre.2-windows-arm64-setup.exe '
+      'FlClash-0.9.4-pre.2-windows-arm64-portable.zip',
     );
     expect(
       names(ReleaseOs.linux, ['deb', 'rpm', 'appimage']),
-      'FlClash-rs-0.9.4-pre.2-linux-amd64.deb '
-      'FlClash-rs-0.9.4-pre.2-linux-amd64.rpm '
-      'FlClash-rs-0.9.4-pre.2-linux-amd64.AppImage',
+      'FlClash-0.9.4-pre.2-linux-amd64.deb '
+      'FlClash-0.9.4-pre.2-linux-amd64.rpm '
+      'FlClash-0.9.4-pre.2-linux-amd64.AppImage',
     );
     expect(
       names(ReleaseOs.macos, ['dmg'], arch: ReleaseArch.arm64),
-      'FlClash-rs-0.9.4-pre.2-macos-arm64.dmg',
+      'FlClash-0.9.4-pre.2-macos-arm64.dmg',
     );
     expect(
       names(ReleaseOs.android, ['apk']),
-      'FlClash-rs-0.9.4-pre.2-android-arm64.apk '
-      'FlClash-rs-0.9.4-pre.2-android-armv7.apk '
-      'FlClash-rs-0.9.4-pre.2-android-amd64.apk '
-      'FlClash-rs-0.9.4-pre.2-android-universal.apk',
+      'FlClash-0.9.4-pre.2-android-arm64.apk '
+      'FlClash-0.9.4-pre.2-android-armv7.apk '
+      'FlClash-0.9.4-pre.2-android-amd64.apk '
+      'FlClash-0.9.4-pre.2-android-universal.apk',
     );
     expect(() => names(ReleaseOs.macos, ['deb']), throwsA(isA<PackageError>()));
   });
@@ -263,6 +279,7 @@ hooks:
       r'$ORIGIN:$ORIGIN/x',
     );
     expect(sanitizeRpath(r'$ORIGIN'), r'$ORIGIN');
+    expect(sanitizeRpath(' .::\$ORIGIN/x\n'), r'$ORIGIN/x');
   });
 
   test(
@@ -307,6 +324,7 @@ hooks:
     expect(spec, contains('\nRelease: 2026111612%{?dist}\n'));
     expect(spec, contains('\nBuildArch: aarch64'));
     expect(spec, contains('\n%postun\nupdate-mime-database'));
+    expect(spec, contains('%attr(0644, root, root) %{_datadir}/pixmaps/'));
   });
 
   test('the deb postrm removes the launcher link even when it is gone', () {
@@ -349,15 +367,14 @@ hooks:
       ReleaseOs os,
       ReleaseArch arch,
       String extension, {
-      ReleaseLine line = ReleaseLine.rs,
+      String version = '0.9.4',
     }) {
       Directory(directory).createSync(recursive: true);
       final context = PackageContext(
         root: Directory.current.path,
         os: os,
         arch: arch,
-        line: line,
-        version: '0.9.4',
+        version: version,
         channel: 'stable',
         commit: 'c' * 40,
         pubspecVersion: '0.9.4+1',
@@ -379,7 +396,7 @@ hooks:
       );
       final checksums = writeManifest(dir, [entry]);
 
-      expect(checksums, 'FlClash-rs-0.9.4-SHA256SUMS');
+      expect(checksums, 'FlClash-0.9.4-SHA256SUMS');
       expect(
         File(p.join(dir, checksums)).readAsStringSync(),
         '${sha256.convert(utf8.encode(entry.name))}  ${entry.name}\n',
@@ -390,10 +407,9 @@ hooks:
       expect(json['checksums'], checksums);
       expect(json['artifacts'], [
         {
-          'name': 'FlClash-rs-0.9.4-linux-amd64.deb',
+          'name': 'FlClash-0.9.4-linux-amd64.deb',
           'sha256': entry.sha256,
           'size': entry.name.length,
-          'line': 'rs',
           'version': '0.9.4',
           'channel': 'stable',
           'os': 'linux',
@@ -418,20 +434,17 @@ hooks:
       final checksums = await mergeManifests([linux, macos], out);
 
       expect(readManifest(out).map((entry) => entry.name), [
-        'FlClash-rs-0.9.4-linux-amd64.deb',
-        'FlClash-rs-0.9.4-macos-arm64.dmg',
+        'FlClash-0.9.4-linux-amd64.deb',
+        'FlClash-0.9.4-macos-arm64.dmg',
       ]);
       expect(
         File(
           p.join(out, checksums),
         ).readAsLinesSync().map((l) => l.split('  ').last),
-        [
-          'FlClash-rs-0.9.4-linux-amd64.deb',
-          'FlClash-rs-0.9.4-macos-arm64.dmg',
-        ],
+        ['FlClash-0.9.4-linux-amd64.deb', 'FlClash-0.9.4-macos-arm64.dmg'],
       );
       expect(
-        File(p.join(out, 'FlClash-rs-0.9.4-macos-arm64.dmg')).existsSync(),
+        File(p.join(out, 'FlClash-0.9.4-macos-arm64.dmg')).existsSync(),
         isTrue,
       );
     });
@@ -453,18 +466,26 @@ hooks:
       );
     });
 
-    test('keeps one line and version per manifest', () async {
+    test('keeps one version per manifest', () async {
       final dir = p.join(temp.path, 'a');
-      final rs = await artifact(dir, ReleaseOs.linux, ReleaseArch.amd64, 'deb');
-      final dev = await artifact(
+      final deb = await artifact(
+        dir,
+        ReleaseOs.linux,
+        ReleaseArch.amd64,
+        'deb',
+      );
+      final rpm = await artifact(
         dir,
         ReleaseOs.linux,
         ReleaseArch.amd64,
         'rpm',
-        line: ReleaseLine.dev,
+        version: '0.9.5',
       );
 
-      expect(() => writeManifest(dir, [rs, dev]), throwsA(isA<PackageError>()));
+      expect(
+        () => writeManifest(dir, [deb, rpm]),
+        throwsA(isA<PackageError>()),
+      );
     });
   });
 }

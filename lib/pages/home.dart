@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/manager/app_manager.dart';
@@ -6,6 +8,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -246,6 +249,7 @@ class _HomePageView extends ConsumerStatefulWidget {
 
 class _HomePageViewState extends ConsumerState<_HomePageView> {
   late PageController _pageController;
+  final _switching = ValueNotifier(false);
 
   List<int>? _order;
   int _slide = 0;
@@ -307,6 +311,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
       _pageController.jumpToPage(current);
     }
     if (!isMobile || ignoreAnimateTo) {
+      _switching.value = false;
       _pageController.jumpToPage(index);
       return;
     }
@@ -321,12 +326,17 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
       _pageController.jumpToPage(adjacent);
     }
     final fade = tabAnimation == TabAnimation.fade;
+    _switching.value = true;
     await _pageController.animateToPage(
       index,
       duration: fade ? fadeTabDuration : kTabScrollDuration,
       curve: fade ? fadeTabCurve : Curves.easeOut,
     );
-    if (mounted && slide == _slide && _order != null) {
+    if (!mounted || slide != _slide) {
+      return;
+    }
+    _switching.value = false;
+    if (_order != null) {
       setState(() => _order = null);
     }
   }
@@ -339,6 +349,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
   @override
   void dispose() {
     _pageController.dispose();
+    _switching.dispose();
     super.dispose();
   }
 
@@ -373,6 +384,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
         return _FadeTabPage(
           key: page.key,
           controller: _pageController,
+          switching: _switching,
           position: index,
           enabled: fade,
           child: page,
@@ -391,12 +403,16 @@ class _FadeTabPage extends StatefulWidget {
   const _FadeTabPage({
     super.key,
     required this.controller,
+    required this.switching,
     required this.position,
     required this.enabled,
     required this.child,
   });
 
   final PageController controller;
+
+  /// While set, the page at rest also draws from its snapshot.
+  final ValueListenable<bool> switching;
   final int position;
   final bool enabled;
   final Widget child;
@@ -405,11 +421,84 @@ class _FadeTabPage extends StatefulWidget {
   State<_FadeTabPage> createState() => _FadeTabPageState();
 }
 
-class _FadeTabPageState extends State<_FadeTabPage> {
-  final _snapshot = SnapshotController();
+class FadeSnapshotPainter extends SnapshotPainter {
+  double _opacity = 1;
+  final _layer = LayerHandle<OpacityLayer>();
+
+  double get opacity => _opacity;
+
+  set opacity(double value) {
+    if (_opacity == value) {
+      return;
+    }
+    _opacity = value;
+    notifyListeners();
+  }
 
   @override
   void dispose() {
+    _layer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  void paintSnapshot(
+    PaintingContext context,
+    Offset offset,
+    Size size,
+    ui.Image image,
+    Size sourceSize,
+    double pixelRatio,
+  ) {
+    _layer.layer = null;
+    final alpha = ui.Color.getAlphaFromOpacity(_opacity);
+    if (alpha == 0) {
+      return;
+    }
+    final src = Rect.fromLTWH(0, 0, sourceSize.width, sourceSize.height);
+    final paint = Paint()
+      ..filterQuality = FilterQuality.medium
+      ..color = ui.Color.fromARGB(alpha, 0, 0, 0);
+    context.canvas.drawImageRect(image, src, offset & size, paint);
+  }
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset,
+    Size size,
+    PaintingContextCallback painter,
+  ) {
+    final alpha = ui.Color.getAlphaFromOpacity(_opacity);
+    if (alpha == 0) {
+      _layer.layer = null;
+      return;
+    }
+    if (alpha == 255) {
+      _layer.layer = null;
+      painter(context, offset);
+      return;
+    }
+    _layer.layer = context.pushOpacity(
+      offset,
+      alpha,
+      painter,
+      oldLayer: _layer.layer,
+    );
+  }
+
+  @override
+  bool shouldRepaint(FadeSnapshotPainter oldPainter) =>
+      oldPainter._opacity != _opacity;
+}
+
+class _FadeTabPageState extends State<_FadeTabPage> {
+  final _snapshot = SnapshotController();
+  final _painter = FadeSnapshotPainter();
+
+  @override
+  void dispose() {
+    _painter.dispose();
     _snapshot.dispose();
     super.dispose();
   }
@@ -432,18 +521,21 @@ class _FadeTabPageState extends State<_FadeTabPage> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: widget.controller,
+      animation: Listenable.merge([widget.controller, widget.switching]),
       builder: (_, child) {
         final offset = _delta;
-        _snapshot.allowSnapshotting = offset.abs() > _restingDelta;
+        _snapshot.allowSnapshotting =
+            widget.switching.value || offset.abs() > _restingDelta;
         final delta = widget.enabled ? offset : 0.0;
+        _painter.opacity = 1 - delta.abs();
         return FractionalTranslation(
           translation: Offset(-delta, 0),
-          child: Opacity(opacity: 1 - delta.abs(), child: child),
+          child: child,
         );
       },
       child: SnapshotWidget(
         controller: _snapshot,
+        painter: _painter,
         mode: SnapshotMode.permissive,
         autoresize: true,
         child: LiquidGlassHost(
