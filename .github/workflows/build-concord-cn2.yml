@@ -48,6 +48,8 @@ jobs:
         name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
+          cache-directories: .dart_tool/hooks_runner
           workspaces: |
             concord
             plugins/rust_api/rust
@@ -135,6 +137,8 @@ jobs:
           add-to-path: true
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
       - name: Install native build dependencies
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev cmake clang libclang-dev ninja-build
       - name: Prepare fixed signing
