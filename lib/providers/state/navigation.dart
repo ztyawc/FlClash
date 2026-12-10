@@ -6,15 +6,30 @@ NavigationItemsState navigationItemsState(Ref ref) {
   final hasProfiles = ref.watch(
     profilesProvider.select((state) => state.isNotEmpty),
   );
-  final hasProxies = ref.watch(
-    currentGroupsStateProvider.select((state) => state.value.isNotEmpty),
+  final mode = ref.watch(
+    patchClashConfigProvider.select((state) => state.mode),
   );
-  final isInit = ref.watch(initProvider);
+  final groups = ref.watch(
+    groupsProvider.select(
+      (groups) => (
+        reported: groups.isNotEmpty,
+        shown: _shownGroups(mode, groups).isNotEmpty,
+      ),
+    ),
+  );
+  final capturing = ref.watch(
+    patchClashConfigProvider.select((state) => state.mitm.capturesHttp),
+  );
+  // The core's groups arrive on a feed that can land after init ends, so the
+  // saved profiles keep the item until the first groups do.
   return NavigationItemsState(
     value:
         navigationPort?.getItems(
           openLogs: openLogs,
-          hasProxies: !isInit ? hasProfiles : hasProxies,
+          hasProxies: groups.reported
+              ? groups.shown
+              : mode != Mode.direct && hasProfiles,
+          capturing: capturing,
         ) ??
         const [],
   );

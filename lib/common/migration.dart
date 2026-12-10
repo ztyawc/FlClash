@@ -91,13 +91,15 @@ class Migration {
 
   /// One-off setting changes for upgrades, apart from [currentVersion], which
   /// backups carry and an older app refuses when it is newer than its own.
-  static const upgradeVersion = 4;
+  static const upgradeVersion = 6;
 
   static const Map<int, Config Function(Config config)> _upgrades = {
     1: _resetThemeColors,
     2: _keepGlassLook,
     3: _followSystemColors,
     4: _turnOffSidebarBlur,
+    5: _fixFormerDefaultHosts,
+    6: _followDefaultColor,
   };
 
   Future<Config> run() async {
@@ -234,9 +236,82 @@ Config _followSystemColors(Config config) {
   );
 }
 
+const _formerDefaultColor = 0xFF007AFF;
+const _formerDefaultColors = [
+  _formerDefaultColor,
+  0xFFCB30E0,
+  0xFFFF2D55,
+  0xFFFF383C,
+  0xFFFF8D28,
+  0xFFFFCC00,
+  0xFF34C759,
+  0xFF8E8E93,
+];
+
+// Themes left at the former defaults follow; the others gain the preset.
+Config _followDefaultColor(Config config) {
+  final theme = config.themeProps;
+  final colors = theme.primaryColors;
+  final untouched =
+      theme.primaryColor == _formerDefaultColor &&
+      intListEquality.equals(colors, _formerDefaultColors);
+  return config.copyWith(
+    themeProps: theme.copyWith(
+      primaryColor: untouched ? defaultPrimaryColor : theme.primaryColor,
+      primaryColors: colors.contains(defaultPrimaryColor)
+          ? colors
+          : [defaultPrimaryColor, ...colors],
+    ),
+  );
+}
+
 // Releases stored sidebar blur on while its switch stayed hidden.
 Config _turnOffSidebarBlur(Config config) =>
     config.copyWith(themeProps: config.themeProps.copyWith(sidebarBlur: false));
+
+// Wrong former defaults, which stored lists keep as the user's own entries.
+final _formerBypassDefaults = {
+  '172.2*': [for (var i = 0; i < 10; i++) '172.2$i.*'],
+};
+const _formerFakeIpFilterDefaults = {
+  'dns.msftnsci.com': ['dns.msftncsi.com'],
+  'www.msftnsci.com': ['www.msftncsi.com'],
+};
+
+Config _fixFormerDefaultHosts(Config config) {
+  final dns = config.patchClashConfig.dns;
+  return config.copyWith(
+    networkProps: config.networkProps.copyWith(
+      bypassDomain: _replacing(
+        config.networkProps.bypassDomain,
+        _formerBypassDefaults,
+      ),
+    ),
+    patchClashConfig: config.patchClashConfig.copyWith(
+      dns: dns.copyWith(
+        fakeIpFilter: _replacing(dns.fakeIpFilter, _formerFakeIpFilterDefaults),
+      ),
+    ),
+  );
+}
+
+List<String> _replacing(List<String> hosts, Map<String, List<String>> former) {
+  if (!hosts.any(former.containsKey)) {
+    return hosts;
+  }
+  final added = <String>{};
+  return [
+    for (final host in hosts)
+      ...switch (former[host]) {
+        null => [host],
+        final replacements => [
+          for (final replacement in replacements)
+            if (!hosts.contains(replacement) && added.add(replacement))
+              replacement,
+        ],
+      },
+  ];
+}
 
 bool _isV0(Map<String, Object?>? configMap) =>
     configMap?['proxiesStyle'] != null;

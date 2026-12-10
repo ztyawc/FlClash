@@ -26,6 +26,8 @@ abstract interface class WindowPort {
 }
 
 abstract interface class TrayPort {
+  bool get listsGroups;
+
   Future<void> shutdown();
 
   Future<void> update({
@@ -36,7 +38,11 @@ abstract interface class TrayPort {
 }
 
 abstract interface class NavigationPort {
-  List<NavigationItem> getItems({bool openLogs, bool hasProxies});
+  List<NavigationItem> getItems({
+    bool openLogs,
+    bool hasProxies,
+    bool capturing,
+  });
 }
 
 WindowPort? windowPort;

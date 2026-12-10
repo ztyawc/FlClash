@@ -107,34 +107,6 @@ void main() {
     });
   });
 
-  group('compareVersions', () {
-    test('equal versions', () {
-      expect(compareVersions('1.0.0', '1.0.0'), 0);
-    });
-
-    test('major version difference', () {
-      expect(compareVersions('2.0.0', '1.0.0'), greaterThan(0));
-      expect(compareVersions('1.0.0', '2.0.0'), lessThan(0));
-    });
-
-    test('minor version difference', () {
-      expect(compareVersions('1.2.0', '1.1.0'), greaterThan(0));
-    });
-
-    test('patch version difference', () {
-      expect(compareVersions('1.0.2', '1.0.1'), greaterThan(0));
-    });
-
-    test('handles build number', () {
-      expect(compareVersions('1.0.0+1', '1.0.0+2'), lessThan(0));
-      expect(compareVersions('1.0.0+2', '1.0.0+1'), greaterThan(0));
-    });
-
-    test('handles missing minor/patch', () {
-      expect(compareVersions('1', '1.0.0'), 0);
-    });
-  });
-
   group('getViewMode', () {
     test('mobile for small width', () {
       expect(getViewMode(400).name, 'mobile');
@@ -286,7 +258,7 @@ void main() {
           '### Features\n'
           '- Item 1\n'
           '$releaseNotesEndMarker\n'
-          '<a href="FlClash-0.8.96-android-arm64-v8a.apk">APK</a>\n'
+          '<a href="FlClash-0.8.96-android-arm64.apk">APK</a>\n'
           '- Not part of the notes\n';
 
       expect(parseReleaseBody(body), ['Item 1']);
@@ -377,6 +349,35 @@ void main() {
       expect(
         getFileNameForDisposition(
           'attachment; filename*=broken; filename="fallback.yaml"',
+        ),
+        'fallback.yaml',
+      );
+    });
+
+    test('treats a filename* with an invalid percent escape as unnamed', () {
+      expect(
+        getFileNameForDisposition("attachment; filename*=UTF-8''100%.yaml"),
+        isNull,
+      );
+    });
+
+    test('treats a filename* escape that is not UTF-8 as unnamed', () {
+      expect(
+        getFileNameForDisposition("attachment; filename*=UTF-8''a%FF.yaml"),
+        isNull,
+      );
+      expect(
+        getFileNameForDisposition(
+          "attachment; filename*=UTF-8''a%FF.yaml; filename=\"fallback.yaml\"",
+        ),
+        'fallback.yaml',
+      );
+    });
+
+    test('falls back to filename when filename* has an invalid escape', () {
+      expect(
+        getFileNameForDisposition(
+          "attachment; filename*=UTF-8''100%.yaml; filename=\"fallback.yaml\"",
         ),
         'fallback.yaml',
       );
