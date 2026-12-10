@@ -158,7 +158,7 @@ jobs:
           "$aapt" dump badging "${apks[0]}" | grep -F "package: name='com.follow.clash.dev'"
           unzip -Z1 "${apks[0]}" > "$RUNNER_TEMP/apk-files.txt"
           test "$(sed -n 's@^lib/\([^/]*\)/.*@\1@p' "$RUNNER_TEMP/apk-files.txt" | sort -u)" = arm64-v8a
-          for library in libconcord.so libcore.so librust_api.so; do
+          for library in libconcord.so libcore_jni.so libconcord_tsnet.so librust_api.so; do
             grep -Fx "lib/arm64-v8a/$library" "$RUNNER_TEMP/apk-files.txt"
           done
           python3 tool/special_android_signing.py verify "${apks[0]}"
@@ -208,7 +208,7 @@ jobs:
         run: |
           set -euo pipefail
           bundle=build/windows/x64/runner/Release
-          for required in FlClash.exe FlClashCore.exe FlClashHelperService.exe rust_api.dll manifest.json; do
+          for required in FlClash.exe FlClashCore.exe FlClashHelperService.exe concord_tsnet.dll rust_api.dll manifest.json; do
             test -s "$bundle/$required"
           done
           mapfile -t installers < <(find dist -maxdepth 1 -name '*-windows-amd64-setup.exe' -type f)
